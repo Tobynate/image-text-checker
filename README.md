@@ -10,6 +10,14 @@ If not provided as flags, the tool prompts for:
 - stop date (`YYYY-MM-DD`)
 - search word or phrase
 
+## How it works
+
+1. It finds image files in your folder whose **modified date** is between the start and stop date.
+2. It copies those files into a **temporary staging folder**.
+3. It runs OCR against each staged image and checks for the search text.
+
+This keeps OCR focused only on images from the requested date window.
+
 ## Usage
 
 ```bash

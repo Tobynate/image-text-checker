@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Search text in image files using OCR with optional date filtering."""
+"""Search text in image files using OCR with date-range staging."""
 
 from __future__ import annotations
 
 import argparse
+import shutil
+import tempfile
 from datetime import date, datetime
 from pathlib import Path
 from typing import Iterable
@@ -64,6 +66,35 @@ def file_modified_date(path: Path) -> date:
     return datetime.fromtimestamp(path.stat().st_mtime).date()
 
 
+def collect_images_in_date_range(folder: Path, start_date: date, stop_date: date) -> list[Path]:
+    """Return image files modified within the provided date range (inclusive)."""
+    in_range: list[Path] = []
+    for image_path in iter_images(folder):
+        modified = file_modified_date(image_path)
+        if start_date <= modified <= stop_date:
+            in_range.append(image_path)
+    return in_range
+
+
+def copy_images_to_folder(source_paths: list[Path], destination: Path) -> list[Path]:
+    """Copy files into a destination folder and return copied file paths."""
+    copied_paths: list[Path] = []
+    for source in source_paths:
+        target = destination / source.name
+        stem = source.stem
+        suffix = source.suffix
+        counter = 1
+
+        while target.exists():
+            target = destination / f"{stem}_{counter}{suffix}"
+            counter += 1
+
+        shutil.copy2(source, target)
+        copied_paths.append(target)
+
+    return copied_paths
+
+
 def text_matches(content: str, needle: str, case_sensitive: bool) -> bool:
     if case_sensitive:
         return needle in content
@@ -71,9 +102,7 @@ def text_matches(content: str, needle: str, case_sensitive: bool) -> bool:
 
 
 def search_images(
-    folder: Path,
-    start_date: date,
-    stop_date: date,
+    staged_images: list[Path],
     search_word: str,
     case_sensitive: bool,
 ) -> list[Path]:
@@ -88,11 +117,7 @@ def search_images(
         raise SystemExit("pytesseract is required. Install with: pip install pytesseract") from exc
 
     matches: list[Path] = []
-    for image_path in iter_images(folder):
-        modified = file_modified_date(image_path)
-        if not (start_date <= modified <= stop_date):
-            continue
-
+    for image_path in staged_images:
         with Image.open(image_path) as image:
             extracted_text = pytesseract.image_to_string(image)
 
@@ -116,21 +141,35 @@ def main() -> int:
     if not args.search_word:
         parser.error("search-word cannot be empty")
 
-    matches = search_images(
+    source_images = collect_images_in_date_range(
         folder=args.folder,
         start_date=args.start_date,
         stop_date=args.stop_date,
-        search_word=args.search_word,
-        case_sensitive=args.case_sensitive,
     )
 
-    if not matches:
-        print("No matching images found.")
+    if not source_images:
+        print("No images found in the selected date range.")
         return 0
 
-    print("Matching images:")
-    for path in matches:
-        print(path)
+    with tempfile.TemporaryDirectory(prefix="image_text_checker_") as temp_dir:
+        staging_folder = Path(temp_dir)
+        staged_images = copy_images_to_folder(source_images, staging_folder)
+        print(f"Created temporary staging folder: {staging_folder}")
+        print(f"Staged {len(staged_images)} image(s) for OCR scanning.")
+
+        matches = search_images(
+            staged_images=staged_images,
+            search_word=args.search_word,
+            case_sensitive=args.case_sensitive,
+        )
+
+        if not matches:
+            print("No matching images found.")
+            return 0
+
+        print("Matching staged images:")
+        for path in matches:
+            print(path)
 
     return 0
 
